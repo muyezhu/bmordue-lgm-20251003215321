@@ -1,11 +1,17 @@
 import rules = require('../service/Rules');
 import assert = require('assert');
-import { Actor, ActorOrders, ActorState, Direction, Game, GridPosition, World } from '../service/Models';
+import { Actor, ActorOrders, ActorState, Direction, Game, GridPosition, World, Weapon } from '../service/Models';
 import { TIMESTEP_MAX } from '../service/Rules';
 
 
 describe("rules tests", function () {
-    const theActor: Actor = { id: 0, pos: { x: 0, y: 0 }, state: ActorState.ALIVE, owner: 0 };
+    const defaultWeapon: Weapon = {
+        name: "Test Blaster",
+        range: 5,
+        damage: 10,
+        uses: 1,
+    };
+    const theActor: Actor = { id: 0, pos: { x: 0, y: 0 }, state: ActorState.ALIVE, owner: 0, hp: 100, ap: 1, weapon: { ...defaultWeapon } };
     const actorsList = [theActor];
 
     const game: Game = { turn: 1, worldId: 0 };
@@ -192,7 +198,7 @@ describe("rules tests", function () {
         });
 
         it("handles several updated actors", async () => {
-            const actorTwo: Actor = { id: 1, pos: { x: 0, y: 1 }, state: ActorState.ALIVE, owner: 0 };
+            const actorTwo: Actor = { id: 1, pos: { x: 0, y: 1 }, state: ActorState.ALIVE, owner: 0, hp: 100, ap: 1, weapon: { ...defaultWeapon } };
             const allActorOrders: Array<ActorOrders> = [
                 { actor: actorTwo, ordersList: [Direction.UP_RIGHT, Direction.DOWN_LEFT] },
                 { actor: theActor, ordersList: [Direction.UP_RIGHT, Direction.UP_LEFT] }

@@ -13,12 +13,14 @@ import {
   World,
   TurnOrders,
   TurnResult,
+  GridPosition,
 } from "./Models";
 import { inspect } from "util";
 
 export interface RequestActorOrders {
   actorId: number;
   ordersList: Array<number>;
+  target?: GridPosition;
 }
 
 export interface PostOrdersBody {
@@ -183,13 +185,18 @@ function validateRequestOrders(
   requestOrders: Array<RequestActorOrders>
 ): Promise<Array<ActorOrders>> {
   const outs = requestOrders.map(async function (o) {
-    const out = {
+    const out: ActorOrders = {
       actor: await store.read<Actor>(store.keys.actors, o.actorId),
       ordersList: fillOrTruncateOrdersList(numbersToDirections(o.ordersList)),
     };
+
+    if (o.target) {
+      out.target = o.target;
+    }
+
     logger.debug(util.format("ActorOrder: %j", out));
 
-    return <ActorOrders>out;
+    return out;
   });
   return Promise.all(outs);
 }

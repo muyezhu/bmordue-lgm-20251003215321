@@ -5,11 +5,20 @@ import logger = require('../utils/Logger');
 import util = require('util');
 import {
     Game, GridPosition, Direction, ActorOrders, Actor, ActorState, World,
-    Terrain, TurnStatus, TurnOrders, TurnResult
+    Terrain, TurnStatus, TurnOrders, TurnResult, Weapon
 } from './Models';
 import { JoinGameResponse } from './GameService';
+import { distance } from '../utils/GridUtils';
+import { hasLineOfSight } from '../utils/LineOfSight';
 
 export const TIMESTEP_MAX = 10;
+
+const defaultWeapon: Weapon = {
+    name: "Standard Issue Blaster",
+    range: 4,
+    damage: 25,
+    uses: 1
+};
 
 function findOrdersForTurn(gameId: number, turn: number) {
     logger.debug("rules.ordersForTurn");
@@ -124,15 +133,6 @@ export async function applyMovementOrders(actorOrders: ActorOrders, game: Game, 
     return actor;
 }
 
-async function applyFiringRules(actorOrders: ActorOrders, game: Game, world: World, timestep: number,): Promise<Actor> {
-    const visibleEnemies = [];
-    if (visibleEnemies.length > 0) {
-        const target: Actor = visibleEnemies[0];
-        target.state = ActorState.DEAD; // insta-kill!
-    }
-    return actorOrders.actor;
-}
-
 // update actors based on turn orders
 export async function applyRulesToActorOrders(game: Game, world: World, allActorOrders: Array<ActorOrders>): Promise<Array<Actor>> {
     if (!allActorOrders || allActorOrders.length === 0) {
@@ -142,10 +142,57 @@ export async function applyRulesToActorOrders(game: Game, world: World, allActor
 
     // iterate over timesteps!
     for (let ts = 0; ts < TIMESTEP_MAX; ts++) {
-        for (let i = 0; i < allActorOrders.length; i++) {
-            const ao = allActorOrders[i];
+        const damageMap = new Map<number, number>(); // Map<targetId, totalDamage>
+
+        // Movement phase
+        for (const ao of allActorOrders) {
             await applyMovementOrders(ao, game, world, ts);
-            await applyFiringRules(ao, game, world, ts);
+        }
+
+        // Firing phase: calculate who shoots who
+        for (const ao of allActorOrders) {
+            const actor = ao.actor;
+
+            if (!ao.target || !actor.weapon || actor.weapon.uses === 0 || actor.ap === 0 || actor.state === ActorState.DEAD) {
+                continue;
+            }
+
+            const targetActor = world.actors.find(a => a.pos.x === ao.target!.x && a.pos.y === ao.target!.y);
+
+            if (!targetActor || targetActor.owner === actor.owner || targetActor.state === ActorState.DEAD) {
+                continue;
+            }
+
+            if (distance(actor.pos, targetActor.pos) > actor.weapon.range) {
+                logger.debug(`Actor ${actor.id} target ${targetActor.id} is out of range.`);
+                continue;
+            }
+
+            if (!hasLineOfSight(world, actor.pos, targetActor.pos)) {
+                logger.debug(`Actor ${actor.id} has no line of sight to ${targetActor.id}.`);
+                continue;
+            }
+
+            // All checks passed, queue up the damage
+            actor.ap -= 1;
+            actor.weapon.uses -= 1;
+
+            const currentDamage = damageMap.get(targetActor.id) || 0;
+            damageMap.set(targetActor.id, currentDamage + actor.weapon.damage);
+            logger.debug(`Actor ${actor.id} firing at ${targetActor.id}, queuing ${actor.weapon.damage} damage.`);
+        }
+
+        // Damage phase: apply all damage simultaneously
+        for (const [targetId, damage] of damageMap.entries()) {
+            const targetActor = world.actors.find(a => a.id === targetId);
+            if (targetActor) {
+                targetActor.hp -= damage;
+                if (targetActor.hp <= 0) {
+                    targetActor.hp = 0;
+                    targetActor.state = ActorState.DEAD;
+                }
+                logger.debug(`Actor ${targetActor.id} took ${damage} damage. HP remaining: ${targetActor.hp}`);
+            }
         }
     }
 
@@ -327,38 +374,46 @@ export async function setupActors(game: Game, playerId: number) {
     const actors = [];
     const world = await store.read<World>(store.keys.worlds, game.worldId);
     const existingActors = world.actors;
-    // find an unoccupied spot
-    const MAX_ATTEMPTS = 5;
-    let done = false;
+    const MAX_ATTEMPTS = 25; // Increased attempts for larger maps
     let attempts = 0;
     let x = 0;
     let y = 0;
-    while (!done) {
-        const empty = existingActors
-            .filter(actor => inBox(actor, x, y, x + 2, y + 2))
-            .length == 0;
 
-        if (empty) {
-            done = true;
-            logger.debug(util.format("Actor placement: found an empty box: (%s, %s), (%s, %s)", x, y, x + 2, y + 2));
-        } else {
-            x += 2; // TODO this is a real poor way to place actors!!
-            y += 2;
+    while (attempts < MAX_ATTEMPTS) {
+        const boxSize = 3;
+        const inThisBox = existingActors.filter(actor => inBox(actor, x, y, x + boxSize - 1, y + boxSize - 1));
 
-            attempts++;
-            if (attempts >= MAX_ATTEMPTS) {
-                const msg = "Actor placement: failed to place actors for new player";
-                logger.error(msg);
-                done = true;
+        if (inThisBox.length === 0) {
+            logger.debug(`Actor placement: found an empty box at (${x}, ${y})`);
+            
+            for (let i = 0; i < 9; i++) {
+                actors.push({
+                    owner: playerId,
+                    pos: { x: x + Math.floor(i / 3), y: y + (i % 3) },
+                    hp: 100,
+                    ap: 1,
+                    state: ActorState.ALIVE,
+                    weapon: { ...defaultWeapon }
+                });
+            }
+            
+            await Promise.all(actors.map((a) => store.create<Actor>(store.keys.actors, a)));
+            return actors;
+        }
+
+        // Simple linear probing for a new spot.
+        x += boxSize;
+        if (x >= world.terrain.length - boxSize) {
+            x = 0;
+            y += boxSize;
+            if (y >= world.terrain[0].length - boxSize) {
+                y = 0; // wrap around, though this may cause issues on a full map
             }
         }
+        attempts++;
     }
 
-    for (let i = 0; i < 9; i++) {
-        actors.push({ owner: playerId, pos: { x: Math.floor(i / 3), y: i % 3 } });
-    }
-    await Promise.all(actors.map((a) => {
-        return store.create<Actor>(store.keys.actors, a);
-    }));
-    return actors;
+    const msg = "Actor placement: failed to place actors for new player after multiple attempts.";
+    logger.error(msg);
+    throw new Error(msg);
 }

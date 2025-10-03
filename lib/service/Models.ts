@@ -10,6 +10,13 @@ export enum ActorState {
     DEAD, ALIVE
 }
 
+export interface Weapon {
+    name: string;
+    range: number;
+    damage: number;
+    uses: number; // per turn
+}
+
 export interface Game {
     id?: number;
     players?: Array<number>;
@@ -27,7 +34,10 @@ export interface Actor {
     id: number;
     pos: GridPosition,
     state: ActorState,
-    owner: number // playerId
+    owner: number, // playerId
+    hp: number,
+    ap: number,
+    weapon: Weapon
 }
 
 export interface TurnOrders {
@@ -60,4 +70,5 @@ export interface GridPosition {
 export interface ActorOrders {
     actor: Actor;
     ordersList: Array<Direction>;
+    target?: GridPosition;
 }
